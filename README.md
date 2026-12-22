@@ -1,4 +1,4 @@
-# ESP32 Flasher Android (Kotlin + Jetpack Compose)
+# ESP32 Control — Android Flasher (Kotlin + Jetpack Compose)
 
 Aplikasi Android untuk **install firmware (`.bin`)**, **erase flash**, dan **Serial Monitor** pada modul **ESP32-WROOM-32E** langsung dari HP Android melalui kabel **USB OTG (USB Serial)**.
 
@@ -20,26 +20,52 @@ Aplikasi Android untuk **install firmware (`.bin`)**, **erase flash**, dan **Ser
   - Console UART real-time dengan pilihan baudrate (`115200`, `9600`, `74880`, `460800`, `921600`), auto-scroll, tombol Hard Reset, pilihan line ending (`CR+LF`, `LF`, `None`), dan kirim perintah teks.
   - Otomatis jeda saat proses Flash/Erase berjalan dan otomatis aktif kembali setelah selesai.
 
-## Cara Build APK
-Pastikan Android SDK (API 35) dan JDK 17/21 sudah terpasang, lalu jalankan dari folder proyek:
+---
 
+## CI/CD & Standar Release APK (GitHub Actions)
+
+Proyek ini memiliki dua workflow otomatis di `.github/workflows/`:
+
+1. **Android CI (`.github/workflows/ci.yml`)**
+   - Berjalan otomatis pada setiap `push` / `pull_request` ke `main`.
+   - Menjalankan unit test (`testDebugUnitTest`), build Debug APK, menghitung SHA-256, dan mengunggah artefak APK.
+
+2. **Android Release APK (`.github/workflows/release.yml`)**
+   - Berjalan otomatis saat push tag **SemVer** (`vMAJOR.MINOR.PATCH`, contoh `v1.0.0`, `v1.1.0-rc.1`) atau manual via tab **Actions → Android Release APK → Run workflow**.
+   - **Standar Versi & Flag:**
+     - `versionName`: diambil otomatis dari tag SemVer (misal `v1.2.3` → `1.2.3`).
+     - `versionCode`: dihitung deterministik `MAJOR * 10000 + MINOR * 100 + PATCH` (misal `1.2.3` → `10203`).
+     - Release flag: tag tanpa sufiks otomatis ditandai **Latest (`stable`)**; tag dengan sufiks (`-alpha`, `-beta`, `-rc`) otomatis ditandai **Pre-release**.
+     - Build flag: Release build dengan **R8 minification (`isMinifyEnabled = true`)**, **resource shrinking (`isShrinkResources = true`)**, dan file checksum `.sha256`.
+   - **Signing Keystore Produksi (Opsional):**
+     - Jika 4 GitHub Repository Secrets berikut diatur: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`, workflow otomatis menandatangani APK produksi (`esp32-control-vX.Y.Z-release.apk`).
+     - Jika belum diatur, workflow otomatis menggunakan fallback signing agar APK tetap bisa langsung di-install di HP Android (`esp32-control-vX.Y.Z-release-debugsigned.apk`).
+
+### Cara Membuat Release Baru
 ```bash
-gradle assembleDebug
+git tag v1.0.0
+git push origin v1.0.0
 ```
 
-Hasil APK berada di:
-`app/build/outputs/apk/debug/app-debug.apk`
+---
 
-Untuk menjalankan unit test protokol & repository:
+## Cara Build Lokal
 ```bash
-gradle testDebugUnitTest
+# Unit test
+./gradlew testDebugUnitTest
+
+# Debug APK
+./gradlew assembleDebug
+
+# Release APK (dengan versi kustom)
+./gradlew assembleRelease -PversionName=1.0.0 -PversionCode=10000 -PallowDebugSigningFallback=true
 ```
 
 ## Tips Pemakaian di ESP32-WROOM-32E
 1. Sambungkan ESP32 ke HP Android menggunakan kabel **USB OTG** (yang mendukung transfer data, bukan kabel *charging-only*).
 2. Jika dialog izin USB Android muncul, tekan **OK**.
 3. Unduh file firmware `.bin` di tab **Firmware**:
-   - Jika menggunakan **merged binary** (gabungan bootloader + partitions + app), gunakan offset `0x0`.
-   - Jika hanya file aplikasi hasil compile Arduino/ESP-IDF (`firmware.bin`), biasanya menggunakan offset `0x10000` (pastikan bootloader & partition table sudah pernah di-flash sebelumnya).
+   - **Merged binary** (gabungan bootloader + partitions + app) → offset `0x0`.
+   - **App firmware saja** (hasil compile Arduino/ESP-IDF) → offset `0x10000`.
 4. Kembali ke tab **Flasher**, centang firmware yang ingin di-install, lalu tekan **Install Firmware** atau **Erase Flash**.
-5. **Catatan Auto-Reset**: Sebagian board clone ESP32 tidak memiliki kapasitor di pin `EN` sehingga gagal masuk mode bootloader otomatis. Jika muncul error sync, **tahan tombol `BOOT` (IO0)** di board ESP32 saat menekan **Install Firmware / Erase Flash**, lalu lepaskan setelah log menampilkan `Terhubung ke ESP32 ROM bootloader!`.
+5. **Catatan Auto-Reset**: Jika board clone ESP32 gagal masuk bootloader otomatis, tahan tombol **`BOOT` (IO0)** saat menekan **Install Firmware / Erase Flash**, lalu lepaskan setelah log menampilkan `Terhubung ke ESP32 ROM bootloader!`.

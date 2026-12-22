@@ -1,0 +1,244 @@
+name: Android Release APK
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Semantic version (contoh: 0.1.0-beta.1 atau 1.0.0)'
+        required: true
+        type: string
+        default: '0.1.0-beta.1'
+      prerelease:
+        description: 'Tandai sebagai Pre-release di GitHub Releases'
+        required: false
+        type: boolean
+        default: true
+      include_debug_apk:
+        description: 'Sertakan juga Debug APK di aset release'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release-apk:
+    name: Build & Publish Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve and validate standardized SemVer metadata
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            RAW_TAG="${GITHUB_REF_NAME}"
+          else
+            INPUT_VER="${{ inputs.version }}"
+            RAW_TAG="v${INPUT_VER#v}"
+          fi
+
+          if [[ ! "$RAW_TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-([0-9A-Za-z.-]+))?$ ]]; then
+            echo "::error::Format versi tidak valid: '$RAW_TAG'. Gunakan SemVer standar: vMAJOR.MINOR.PATCH (contoh: v1.0.0 atau v1.0.0-rc.1)."
+            exit 1
+          fi
+
+          MAJOR="${BASH_REMATCH[1]}"
+          MINOR="${BASH_REMATCH[2]}"
+          PATCH="${BASH_REMATCH[3]}"
+          PRERELEASE_SUFFIX="${BASH_REMATCH[5]}"
+
+          if (( 10#$MINOR >= 100 || 10#$PATCH >= 100 )); then
+            echo "::error::MINOR dan PATCH harus < 100 agar formula versionCode (MAJOR*10000 + MINOR*100 + PATCH) tetap monotonik."
+            exit 1
+          fi
+
+          VERSION_NAME="${RAW_TAG#v}"
+          VERSION_CODE=$(( 10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH ))
+
+          IS_PRERELEASE="false"
+          CHANNEL="stable"
+          if [ -n "$PRERELEASE_SUFFIX" ]; then
+            IS_PRERELEASE="true"
+            CHANNEL="${PRERELEASE_SUFFIX%%.*}"
+          elif [ "${{ inputs.prerelease }}" = "true" ]; then
+            IS_PRERELEASE="true"
+            CHANNEL="prerelease"
+          fi
+
+          {
+            echo "tag=$RAW_TAG"
+            echo "version_name=$VERSION_NAME"
+            echo "version_code=$VERSION_CODE"
+            echo "is_prerelease=$IS_PRERELEASE"
+            echo "channel=$CHANNEL"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Resolved Tag:          $RAW_TAG"
+          echo "Resolved Version Name: $VERSION_NAME"
+          echo "Resolved Version Code: $VERSION_CODE"
+          echo "Release Channel Flag:  $CHANNEL (prerelease=$IS_PRERELEASE)"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run unit tests (release gate)
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Prepare signing configuration
+        id: signing
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP}/release.keystore"
+            echo "mode=release-keystore" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=${RUNNER_TEMP}/release.keystore" >> "$GITHUB_OUTPUT"
+            echo "Using production release keystore from GitHub Secrets."
+          else
+            echo "mode=debug-fallback" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=" >> "$GITHUB_OUTPUT"
+            echo "::notice::KEYSTORE_BASE64 secrets belum diatur. Release APK (R8 minified) akan di-sign dengan debug key fallback agar tetap bisa langsung di-install di Android."
+          fi
+
+      - name: Build standardized Release APK (R8 minified & resource shrunk)
+        env:
+          RELEASE_STORE_FILE: ${{ steps.signing.outputs.keystore_path }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease \
+            -PversionName="${{ steps.meta.outputs.version_name }}" \
+            -PversionCode="${{ steps.meta.outputs.version_code }}" \
+            -PallowDebugSigningFallback=true \
+            --stacktrace
+
+      - name: Build optional Debug APK
+        if: ${{ inputs.include_debug_apk == true }}
+        run: |
+          ./gradlew assembleDebug \
+            -PversionName="${{ steps.meta.outputs.version_name }}" \
+            -PversionCode="${{ steps.meta.outputs.version_code }}" \
+            --stacktrace
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release.keystore"
+
+      - name: Package standardized release assets & checksums
+        id: assets
+        shell: bash
+        run: |
+          mkdir -p dist
+          VER="${{ steps.meta.outputs.version_name }}"
+          SIGN_MODE="${{ steps.signing.outputs.mode }}"
+
+          if [ "$SIGN_MODE" = "release-keystore" ]; then
+            REL_APK="esp32-control-v${VER}-release.apk"
+          else
+            REL_APK="esp32-control-v${VER}-release-debugsigned.apk"
+          fi
+
+          cp app/build/outputs/apk/release/app-release.apk "dist/${REL_APK}"
+
+          if [ -f app/build/outputs/apk/debug/app-debug.apk ]; then
+            cp app/build/outputs/apk/debug/app-debug.apk "dist/esp32-control-v${VER}-debug.apk"
+          fi
+
+          (
+            cd dist
+            sha256sum *.apk > "esp32-control-v${VER}-checksums.sha256"
+          )
+
+          SHA256_REL=$(sha256sum "dist/${REL_APK}" | awk '{print $1}')
+          APK_SIZE=$(du -h "dist/${REL_APK}" | awk '{print $1}')
+
+          {
+            echo "release_apk=$REL_APK"
+            echo "sha256=$SHA256_REL"
+            echo "apk_size=$APK_SIZE"
+          } >> "$GITHUB_OUTPUT"
+
+          ls -lh dist/
+          cat "dist/esp32-control-v${VER}-checksums.sha256"
+
+      - name: Upload Release APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32-control-${{ steps.meta.outputs.tag }}
+          path: dist/*
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          VER="${{ steps.meta.outputs.version_name }}"
+          VCODE="${{ steps.meta.outputs.version_code }}"
+          CHANNEL="${{ steps.meta.outputs.channel }}"
+          IS_PRE="${{ steps.meta.outputs.is_prerelease }}"
+          SIGN_MODE="${{ steps.signing.outputs.mode }}"
+          REL_APK="${{ steps.assets.outputs.release_apk }}"
+          SHA256="${{ steps.assets.outputs.sha256 }}"
+          APK_SIZE="${{ steps.assets.outputs.apk_size }}"
+
+          cat <<EOF > release_notes.md
+          ## ESP32 Control \`${TAG}\`
+
+          | Metadata | Nilai |
+          | --- | --- |
+          | **Version** | \`${VER}\` (\`versionCode: ${VCODE}\`) |
+          | **Release Flag / Channel** | \`${CHANNEL}\` |
+          | **Target Hardware** | ESP32-WROOM-32E (USB OTG Serial) |
+          | **Android Support** | Android 7.0 – Android 15 (API 24–35) |
+          | **Build Flags** | Release, R8 Minified, Resource Shrunk |
+          | **Signing Mode** | \`${SIGN_MODE}\` |
+          | **APK Asset** | \`${REL_APK}\` (${APK_SIZE}) |
+          | **SHA-256** | \`${SHA256}\` |
+          | **Commit** | \`${GITHUB_SHA::7}\` |
+
+          ### Cara Install
+          1. Unduh file \`${REL_APK}\` langsung dari HP Android.
+          2. Buka file APK dan izinkan *Install from unknown sources* jika diminta.
+          3. Sambungkan board **ESP32-WROOM-32E** menggunakan kabel **USB OTG** yang mendukung data.
+          EOF
+
+          RELEASE_FLAGS=(--title "ESP32 Control ${TAG}" --notes-file release_notes.md --generate-notes)
+          if [ "$IS_PRE" = "true" ]; then
+            RELEASE_FLAGS+=(--prerelease)
+          else
+            RELEASE_FLAGS+=(--latest)
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --notes-file release_notes.md
+          else
+            gh release create "$TAG" dist/* "${RELEASE_FLAGS[@]}"
+          fi

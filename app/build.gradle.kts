@@ -4,6 +4,37 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val resolvedVersionName: String = (project.findProperty("versionName") as String?)
+    ?.trim()
+    ?.removePrefix("v")
+    ?.takeIf { it.isNotEmpty() }
+    ?: System.getenv("VERSION_NAME")?.trim()?.removePrefix("v")?.takeIf { it.isNotEmpty() }
+    ?: "0.1.0-beta.1"
+
+val resolvedVersionCode: Int = (project.findProperty("versionCode") as String?)
+    ?.toIntOrNull()
+    ?: System.getenv("VERSION_CODE")?.toIntOrNull()
+    ?: 100
+
+val releaseStoreFilePath: String? = (project.findProperty("releaseStoreFile") as String?)
+    ?: System.getenv("RELEASE_STORE_FILE")
+val releaseStorePassword: String? = (project.findProperty("releaseStorePassword") as String?)
+    ?: System.getenv("RELEASE_STORE_PASSWORD")
+val releaseKeyAlias: String? = (project.findProperty("releaseKeyAlias") as String?)
+    ?: System.getenv("RELEASE_KEY_ALIAS")
+val releaseKeyPassword: String? = (project.findProperty("releaseKeyPassword") as String?)
+    ?: System.getenv("RELEASE_KEY_PASSWORD")
+
+val hasReleaseKeystore = !releaseStoreFilePath.isNullOrBlank() &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank() &&
+    file(releaseStoreFilePath).exists()
+
+val allowDebugSigningFallback = (project.findProperty("allowDebugSigningFallback") as String?)
+    ?.toBooleanStrictOrNull()
+    ?: (System.getenv("ALLOW_DEBUG_SIGNING_FALLBACK")?.toBooleanStrictOrNull() ?: false)
+
 android {
     namespace = "com.iot.esp32flasher"
     compileSdk = 35
@@ -12,19 +43,45 @@ android {
         applicationId = "com.iot.esp32flasher"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = file(releaseStoreFilePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+            isDebuggable = true
+        }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            isDebuggable = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            signingConfig = when {
+                hasReleaseKeystore -> signingConfigs.getByName("release")
+                allowDebugSigningFallback -> signingConfigs.getByName("debug")
+                else -> null
+            }
         }
     }
 
@@ -39,6 +96,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
