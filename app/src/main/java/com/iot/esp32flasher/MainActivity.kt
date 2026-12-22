@@ -63,7 +63,7 @@ private fun Esp32FlasherApp(viewModel: MainViewModel) {
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
-    val titles = listOf("ESP32 Flasher", "Manajer Firmware", "Serial Monitor")
+    val titles = listOf("BioDrop Flasher", "Manajer Firmware", "Serial Monitor")
 
     Scaffold(
         topBar = {

@@ -1,0 +1,18 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Droplet silhouette (BioDrop) -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M54,23 C54,23 31,49 31,64 C31,76.7 41.3,87 54,87 C66.7,87 77,76.7 77,64 C77,49 54,23 54,23 Z" />
+    <!-- Subtle inner highlight -->
+    <path
+        android:fillColor="#0EA5E9"
+        android:pathData="M54,29 C54,29 72,51 72,64 C72,73.9 63.9,82 54,82 C61.2,79.5 66,72.5 66,64 C66,53 54,29 54,29 Z" />
+    <!-- Flash bolt inside droplet -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M56.5,45 L44.5,63 L53,63 L50.5,77 L63.5,58 L55,58 Z" />
+</vector>

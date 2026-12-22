@@ -64,17 +64,33 @@ jobs:
           fi
 
           VERSION_NAME="${RAW_TAG#v}"
-          VERSION_CODE=$(( 10#$MAJOR * 10000 + 10#$MINOR * 100 + 10#$PATCH ))
 
           IS_PRERELEASE="false"
           CHANNEL="stable"
+          STAGE_CODE=99
           if [ -n "$PRERELEASE_SUFFIX" ]; then
             IS_PRERELEASE="true"
             CHANNEL="${PRERELEASE_SUFFIX%%.*}"
+            ORDINAL=1
+            if [[ "$PRERELEASE_SUFFIX" =~ ([0-9]+)$ ]]; then
+              ORDINAL="${BASH_REMATCH[1]}"
+            fi
+            if (( 10#$ORDINAL > 29 )); then
+              ORDINAL=29
+            fi
+            case "${CHANNEL,,}" in
+              alpha*) STAGE_CODE=$(( 10 + 10#$ORDINAL )) ;;
+              beta*)  STAGE_CODE=$(( 30 + 10#$ORDINAL )) ;;
+              rc*)    STAGE_CODE=$(( 60 + 10#$ORDINAL )) ;;
+              *)      STAGE_CODE=$(( 1 + (10#$ORDINAL % 9) )) ;;
+            esac
           elif [ "${{ inputs.prerelease }}" = "true" ]; then
             IS_PRERELEASE="true"
             CHANNEL="prerelease"
+            STAGE_CODE=50
           fi
+
+          VERSION_CODE=$(( 10#$MAJOR * 1000000 + 10#$MINOR * 10000 + 10#$PATCH * 100 + STAGE_CODE ))
 
           {
             echo "tag=$RAW_TAG"
@@ -209,10 +225,11 @@ jobs:
           APK_SIZE="${{ steps.assets.outputs.apk_size }}"
 
           cat <<EOF > release_notes.md
-          ## ESP32 Control \`${TAG}\`
+          ## BioDrop Flasher \`${TAG}\`
 
           | Metadata | Nilai |
           | --- | --- |
+          | **App Name** | BioDrop Flasher |
           | **Version** | \`${VER}\` (\`versionCode: ${VCODE}\`) |
           | **Release Flag / Channel** | \`${CHANNEL}\` |
           | **Target Hardware** | ESP32-WROOM-32E (USB OTG Serial) |
@@ -229,7 +246,7 @@ jobs:
           3. Sambungkan board **ESP32-WROOM-32E** menggunakan kabel **USB OTG** yang mendukung data.
           EOF
 
-          RELEASE_FLAGS=(--title "ESP32 Control ${TAG}" --notes-file release_notes.md --generate-notes)
+          RELEASE_FLAGS=(--title "BioDrop Flasher ${TAG}" --notes-file release_notes.md --generate-notes)
           if [ "$IS_PRE" = "true" ]; then
             RELEASE_FLAGS+=(--prerelease)
           else
