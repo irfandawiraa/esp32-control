@@ -7,18 +7,22 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.Terminal
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,6 +30,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.iot.esp32flasher.ui.MainViewModel
 import com.iot.esp32flasher.ui.screens.FirmwareScreen
 import com.iot.esp32flasher.ui.screens.FlasherScreen
@@ -41,7 +46,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             ESP32FlasherTheme {
-                Esp32FlasherApp(viewModel = viewModel)
+                BioDropFlasherApp(viewModel = viewModel)
             }
         }
     }
@@ -52,9 +57,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Esp32FlasherApp(viewModel: MainViewModel) {
+private fun BioDropFlasherApp(viewModel: MainViewModel) {
     val usbState by viewModel.usbConnectionState.collectAsState()
     val availableDevices by viewModel.availableUsbDevices.collectAsState()
     val flasherState by viewModel.flasherState.collectAsState()
@@ -63,38 +67,60 @@ private fun Esp32FlasherApp(viewModel: MainViewModel) {
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
 
-    val titles = listOf("BioDrop Flasher", "Manajer Firmware", "Serial Monitor")
-
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(titles[selectedTab]) }
-            )
-        },
+        containerColor = MaterialTheme.colorScheme.surface,
         bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    icon = { Icon(Icons.Default.Memory, contentDescription = "Flasher") },
-                    label = { Text("Flasher") }
+            androidx.compose.foundation.layout.Column {
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant
                 )
-                NavigationBarItem(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.CloudDownload, contentDescription = "Firmware") },
-                    label = { Text("Firmware") }
-                )
-                NavigationBarItem(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.Terminal, contentDescription = "Monitor") },
-                    label = { Text("Serial") }
-                )
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    tonalElevation = 0.dp
+                ) {
+                    NavigationBarItem(
+                        selected = selectedTab == 0,
+                        onClick = { selectedTab = 0 },
+                        icon = {
+                            Icon(
+                                imageVector = if (selectedTab == 0) Icons.Rounded.Bolt else Icons.Outlined.Bolt,
+                                contentDescription = "Beranda"
+                            )
+                        },
+                        label = { Text("Beranda") }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 1,
+                        onClick = { selectedTab = 1 },
+                        icon = {
+                            Icon(
+                                imageVector = if (selectedTab == 1) Icons.Rounded.CloudDownload else Icons.Outlined.CloudDownload,
+                                contentDescription = "Firmware"
+                            )
+                        },
+                        label = { Text("Firmware") }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        icon = {
+                            Icon(
+                                imageVector = if (selectedTab == 2) Icons.Rounded.Terminal else Icons.Outlined.Terminal,
+                                contentDescription = "Monitor"
+                            )
+                        },
+                        label = { Text("Monitor") }
+                    )
+                }
             }
         }
     ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
             when (selectedTab) {
                 0 -> FlasherScreen(
                     usbState = usbState,
@@ -120,14 +146,17 @@ private fun Esp32FlasherApp(viewModel: MainViewModel) {
 
                 1 -> FirmwareScreen(
                     firmwareState = firmwareState,
+                    selectedFirmwareIds = flasherState.selectedFirmwareIds,
                     onDownload = viewModel::downloadFirmwareFromUrl,
                     onCancelDownload = viewModel::cancelDownload,
                     onUpdateOffset = viewModel::updateFirmwareOffset,
                     onDeleteFirmware = viewModel::deleteFirmware,
+                    onSelectFirmware = viewModel::selectSingleFirmware,
                     onUseForFlash = { id ->
                         viewModel.selectSingleFirmware(id)
                         selectedTab = 0
-                    }
+                    },
+                    onDismissBanner = viewModel::clearDownloadBanner
                 )
 
                 2 -> SerialMonitorScreen(
