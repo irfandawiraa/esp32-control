@@ -50,9 +50,12 @@ class Esp32FlasherProtocolTest {
         assertEquals("Winbond", eraseInfo.flashManufacturer)
         assertEquals("24:6F:28:AA:BB:CC", eraseInfo.macAddress)
         assertTrue("ERASE_FLASH command harus terkirim", mockEsp.eraseFlashCalled)
-        assertEquals(460800, mockEsp.currentBaudRate)
+        assertEquals(460800, mockEsp.peakBaudRate)
+        assertEquals(115200, mockEsp.currentBaudRate)
+        assertTrue("RTC Watchdog reset harus dipicu", mockEsp.rtcWdtResetArmed)
 
         // 2. Test compressed firmware flashing + MD5 verification
+        mockEsp.rtcWdtResetArmed = false
         val firmwarePayload = ByteArray(25_000) { idx -> ((idx * 31) and 0xFF).toByte() }
         val flashInfo = flasher.flashFirmware(
             segments = listOf(FlashSegment("app.bin", 0x10000L, firmwarePayload)),
@@ -64,6 +67,8 @@ class Esp32FlasherProtocolTest {
         assertEquals(4, flashInfo.flashSizeMb)
         assertArrayEquals(firmwarePayload, mockEsp.inflatedFlashData)
         assertEquals(0x10000L, mockEsp.lastFlashOffset)
+        assertEquals(115200, mockEsp.currentBaudRate)
+        assertTrue("RTC Watchdog reset harus dipicu setelah flash", mockEsp.rtcWdtResetArmed)
     }
 
     /**
@@ -76,12 +81,15 @@ class Esp32FlasherProtocolTest {
         private val rxQueue = ArrayDeque<Byte>()
         private val compressedAccum = ByteArrayOutputStream()
         var eraseFlashCalled = false
+        var peakBaudRate = 115200
+        var rtcWdtResetArmed = false
         var lastFlashOffset = -1L
         var inflatedFlashData = ByteArray(0)
         private var isStub = false
 
         override fun setParameters(baudRate: Int, dataBits: Int, stopBits: Int, parity: Int) {
             currentBaudRate = baudRate
+            if (baudRate > peakBaudRate) peakBaudRate = baudRate
         }
 
         override fun setDtr(value: Boolean) = Unit
@@ -130,7 +138,18 @@ class Esp32FlasherProtocolTest {
                     enqueueResponse(op, value, okStatus())
                 }
 
-                Esp32Protocol.CMD_WRITE_REG,
+                Esp32Protocol.CMD_WRITE_REG -> {
+                    val b = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN)
+                    val addr = b.int.toLong() and 0xFFFFFFFFL
+                    val value = b.int.toLong() and 0xFFFFFFFFL
+                    if (addr == Esp32Protocol.RTC_CNTL_WDTCONFIG0_REG &&
+                        value == Esp32Protocol.RTC_CNTL_WDT_RESET_RTC_CONFIG
+                    ) {
+                        rtcWdtResetArmed = true
+                    }
+                    enqueueResponse(op, 0L, okStatus())
+                }
+
                 Esp32Protocol.CMD_SPI_ATTACH,
                 Esp32Protocol.CMD_SPI_SET_PARAMS,
                 Esp32Protocol.CMD_MEM_BEGIN -> {

@@ -50,6 +50,19 @@ object Esp32Protocol {
     const val SPI_MISO_DLEN_REG = SPI_REG_BASE + 0x2CL
     const val SPI_W0_REG = SPI_REG_BASE + 0x80L
 
+    // ESP32 RTC Watchdog registers (from ESP-IDF soc/esp32/register/soc/rtc_cntl_reg.h)
+    // RTC_WDT_STG_SEL_RESET_RTC (4) triggers a full RTC+digital reset that re-samples GPIO0!
+    const val RTC_CNTL_BASE = 0x3FF48000L
+    const val RTC_CNTL_WDTCONFIG0_REG = RTC_CNTL_BASE + 0x8CL
+    const val RTC_CNTL_WDTCONFIG1_REG = RTC_CNTL_BASE + 0x90L
+    const val RTC_CNTL_WDTFEED_REG = RTC_CNTL_BASE + 0xA0L
+    const val RTC_CNTL_WDTWPROTECT_REG = RTC_CNTL_BASE + 0xA4L
+    const val RTC_CNTL_WDT_WKEY = 0x50D83AA1L
+    const val RTC_CNTL_WDT_FEED_BIT = 1L shl 31
+    // WDT_EN (bit 31) | STG0=RESET_RTC (4 << 28) | CPU_RST_LEN (7 << 14) | SYS_RST_LEN (7 << 11)
+    // | PROCPU_RESET_EN (bit 9) | APPCPU_RESET_EN (bit 8)
+    const val RTC_CNTL_WDT_RESET_RTC_CONFIG = 0xC001FB00L
+
     const val SPI_USR_BIT = 1L shl 18
     const val SPI_USR_COMMAND = 1L shl 31
     const val SPI_USR_MISO = 1L shl 28

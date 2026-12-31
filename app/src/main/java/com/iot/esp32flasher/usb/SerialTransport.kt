@@ -8,6 +8,10 @@ interface SerialTransport {
     fun setParameters(baudRate: Int, dataBits: Int = 8, stopBits: Int = 1, parity: Int = 0)
     fun setDtr(value: Boolean)
     fun setRts(value: Boolean)
+    fun setControlLines(dtr: Boolean, rts: Boolean) {
+        setDtr(dtr)
+        setRts(rts)
+    }
     fun write(data: ByteArray, timeoutMs: Int = 3000)
     fun read(buffer: ByteArray, timeoutMs: Int = 1000): Int
     fun flushInput()
@@ -49,6 +53,11 @@ class UsbSerialTransport(
 
     override fun setRts(value: Boolean) {
         port.rts = value
+    }
+
+    override fun setControlLines(dtr: Boolean, rts: Boolean) {
+        port.dtr = dtr
+        port.rts = rts
     }
 
     override fun write(data: ByteArray, timeoutMs: Int) {

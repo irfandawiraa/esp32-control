@@ -62,29 +62,66 @@ class Esp32Flasher(
 
     suspend fun enterBootloader() {
         onLog("Memasukkan ESP32 ke mode bootloader (DTR/RTS auto-reset)...")
-        // ClassicReset sequence from esptool:
-        // 1. Pull EN low (RTS=true, DTR=false)
-        // 2. Release EN while holding IO0 low (RTS=false, DTR=true)
-        // 3. Release IO0 (DTR=false)
-        transport.setDtr(false)
-        transport.setRts(true)
+        // Atomic ClassicReset sequence (prevents USB frame jitter between DTR and RTS):
+        // 1. Pull EN low while IO0 stays high (DTR=false, RTS=true)
+        // 2. Release EN while holding IO0 low (DTR=true, RTS=false)
+        // 3. Release IO0 (DTR=false, RTS=false)
+        transport.setControlLines(dtr = false, rts = true)
         delay(100)
-        transport.setDtr(true)
-        transport.setRts(false)
+        transport.setControlLines(dtr = true, rts = false)
         delay(50)
-        transport.setDtr(false)
+        transport.setControlLines(dtr = false, rts = false)
         delay(50)
         transport.flushInput()
         slipReader.reset()
     }
 
+    /**
+     * Triggers an ESP32 RTC Watchdog full RTC+System reset via UART registers.
+     * Unlike SW_SYS_RST, RTC_WDT_STG_SEL_RESET_RTC (4) re-samples the GPIO0 strapping pin,
+     * allowing the chip to exit bootloader and boot user firmware even on boards where
+     * RTS is not wired to EN (manual BOOT button boards).
+     */
+    private suspend fun triggerRtcWatchdogReset() {
+        onLog("Mengirim RTC Watchdog reset ke ESP32...")
+        try {
+            // Ensure DTR/RTS are deasserted so GPIO0 is HIGH when strapping is re-sampled
+            transport.setControlLines(dtr = false, rts = false)
+            delay(20)
+            writeReg(Esp32Protocol.RTC_CNTL_WDTWPROTECT_REG, Esp32Protocol.RTC_CNTL_WDT_WKEY)
+            writeReg(Esp32Protocol.RTC_CNTL_WDTCONFIG1_REG, 2000L) // ~13 ms timeout at 150 kHz RTC clk
+            writeReg(Esp32Protocol.RTC_CNTL_WDTCONFIG0_REG, Esp32Protocol.RTC_CNTL_WDT_RESET_RTC_CONFIG)
+            writeReg(Esp32Protocol.RTC_CNTL_WDTFEED_REG, Esp32Protocol.RTC_CNTL_WDT_FEED_BIT)
+            writeReg(Esp32Protocol.RTC_CNTL_WDTWPROTECT_REG, 0L)
+            delay(120)
+        } catch (_: Exception) {
+            // Expected if the watchdog fires immediately before sending the last ACK
+        }
+    }
+
     suspend fun hardReset() {
-        onLog("Melakukan hard reset ESP32...")
-        transport.setDtr(false)
-        transport.setRts(true)
-        delay(100)
-        transport.setRts(false)
-        delay(50)
+        onLog("Merestart ESP32...")
+        // 1. If bootloader/stub is still reachable, arm RTC Watchdog full reset first so boards
+        //    without working RTS->EN auto-reset still reboot cleanly into normal firmware.
+        if (isStubRunning) {
+            triggerRtcWatchdogReset()
+        }
+
+        // 2. Restore UART baudrate back to standard 115200 bps
+        if (transport.currentBaudRate != DEFAULT_BAUD) {
+            try {
+                transport.setParameters(DEFAULT_BAUD)
+            } catch (_: Exception) {
+            }
+        }
+
+        // 3. Also perform atomic RTS->EN hard reset pulse (200 ms hold for boards with EN capacitors)
+        transport.setControlLines(dtr = false, rts = true)
+        delay(200)
+        transport.setControlLines(dtr = false, rts = false)
+        delay(150)
+        transport.flushInput()
+        slipReader.reset()
         isStubRunning = false
     }
 

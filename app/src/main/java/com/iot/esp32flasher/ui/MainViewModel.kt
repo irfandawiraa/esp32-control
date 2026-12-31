@@ -351,12 +351,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_flasherState.value.isBusy) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                port.dtr = false
-                port.rts = true
-                delay(100)
-                port.rts = false
-                delay(50)
-                appendFlashLog("Hard reset ESP32 dikirim (RTS pulse).")
+                val transport = UsbSerialTransport(port, _serialState.value.baudRate)
+                transport.setControlLines(dtr = false, rts = true)
+                delay(200)
+                transport.setControlLines(dtr = false, rts = false)
+                delay(150)
+                appendFlashLog("Hard reset ESP32 dikirim (atomic RTS 200 ms).")
                 appendSerialLine("[SYSTEM] Hard reset dikirim ke ESP32")
             } catch (e: IOException) {
                 appendFlashLog("Gagal mengirim reset: ${e.message}")
